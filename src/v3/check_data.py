@@ -57,7 +57,9 @@ def main():
     for p in snaps:
         rows = [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines()]
         ok = sum(r["ok"] for r in rows)
-        print(f"== 締切前オッズ {p.stem}: {len(rows)} 回（取れた {ok}）")
+        oth = [r for r in rows if "others_ok" in r]
+        extra = f"・ほかの券種 4ページ全部取れた {sum(r['others_ok'] == 4 for r in oth)}/{len(oth)}" if oth else ""
+        print(f"== 締切前オッズ {p.stem}: {len(rows)} 回（3連単が取れた {ok}{extra}）")
 
 
 if __name__ == "__main__":
