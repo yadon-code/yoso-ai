@@ -105,6 +105,37 @@ def test_races_left_from_index():
     assert w.races_left_from_index("<html>メンテナンス中</html>") is None
 
 
+def test_failed_dispatch_message_once_per_hour():
+    assert w.dispatch_fail_key(at("12:22")) == "watch-dispatchfail-20261129-12"
+    assert w.dispatch_fail_key(at("12:22")) != w.slot_key(at("12:22"))  # 呼び直しの印とは別（失敗しても15分後にまた試す）
+    d = w.decide(at("12:22"), FAILED, [], True)
+    m = w.failed_dispatch_message(d["message"], already_told=False)
+    assert "失敗しました" in m and "呼び直しました" not in m and "起動しませんでした" in m
+    # 同じ1時間の2回目の失敗: 失敗の知らせは出さない。起動しなかった回の知らせ（未通知なら）は残す
+    m2 = w.failed_dispatch_message(d["message"], already_told=True)
+    assert "失敗しました" not in m2 and "起動しませんでした" in m2
+    # 起動しなかった回はもう知らせ済みで、失敗の知らせも済み → 何も送らない
+    d3 = w.decide(at("12:37"), FAILED, [d["notified_key"]], True)
+    assert d3["dispatch"] and w.failed_dispatch_message(d3["message"], already_told=True) == ""
+
+
+def test_use_room_id(tmp_path=None):
+    import notify
+    import tempfile
+    tmp = Path(tmp_path or tempfile.mkdtemp())
+    orig = notify.THREADS
+    try:
+        notify.THREADS = tmp / "data" / "discord_threads.json"
+        assert not w.use_room_id("")              # 未設定: 何も書かない
+        assert not notify.THREADS.exists()
+        assert not w.use_room_id("abc")           # 数字でない: 使わない
+        assert w.use_room_id(" 123456789012345678 ")
+        import json
+        assert json.loads(notify.THREADS.read_text(encoding="utf-8")) == {"📢 お知らせ": "123456789012345678"}
+    finally:
+        notify.THREADS = orig
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

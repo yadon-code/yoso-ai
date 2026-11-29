@@ -6,7 +6,9 @@
 #     （同じ1時間のうちには1回まで。夜中・最終レースの後は呼ばない）。
 #   - 起動しなかった回を見つけたとき・呼び直したときは、Discord の「📢 お知らせ」に1回だけ知らせる。
 #   - 予想のロジック・買い目・今までの通知は変えない。live.yml の回どうしは concurrency（group: live）で重ならない。
-#   - 「呼び直した」「知らせた」の印は、空のキャッシュ（watch-redispatch-… / watch-notified-…）で残す。
+#   - 「呼び直した」「知らせた」「呼び直しに失敗した」の印は、空のキャッシュ（watch-redispatch-… / watch-notified-… /
+#     watch-dispatchfail-…）で残す。呼び直しに失敗したときは15分おきに試し続けるが、その知らせは1時間に1回まで。
+#   - Discord の部屋は Variables の DISCORD_ANNOUNCE_THREAD_ID（「📢 お知らせ」の投稿のID）で、live.yml と同じにそろえる。
 #
 # 手で動かすとき: Actions →「自動予想の見張り」→ Run workflow
 #   dry = どうするかをログに出すだけ（標準） / run = 予約と同じ（呼び直し・知らせを実際にする）
@@ -56,10 +58,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}   # live.yml の通知と同じ送り先
+          # 「📢 お知らせ」の部屋（フォーラムの投稿）のID。秘密ではないので Variables に置く。
+          # 見張りは記録の金庫を開けないので、これが無いと、フォーラムでは知らせのたびに新しい投稿ができる
+          DISCORD_ANNOUNCE_THREAD_ID: ${{ vars.DISCORD_ANNOUNCE_THREAD_ID }}
 
       # 印を付ける（中身は空。名前だけを次の見張りが読む）
       - name: 印のファイルを作る
-        if: always() && (steps.watch.outputs.redispatch_key != '' || steps.watch.outputs.notified_key != '')
+        if: always() && (steps.watch.outputs.redispatch_key != '' || steps.watch.outputs.notified_key != '' || steps.watch.outputs.fail_key != '')
         run: mkdir -p "$RUNNER_TEMP/watch-mark" && date > "$RUNNER_TEMP/watch-mark/mark"
 
       - name: 呼び直した印
@@ -75,3 +80,10 @@ jobs:
         with:
           path: ${{ runner.temp }}/watch-mark
           key: ${{ steps.watch.outputs.notified_key }}
+
+      - name: 呼び直しに失敗した印
+        if: always() && steps.watch.outputs.fail_key != ''
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/watch-mark
+          key: ${{ steps.watch.outputs.fail_key }}

@@ -10,7 +10,8 @@
      呼び直しは同じ時間帯（1時間ごとの区切り）に1回まで（連打しない）。
   3. 起動しなかった回（startup_failure）を見つけたとき・呼び直したときは、Discord の「📢 お知らせ」に1回だけ知らせる。
 
-「呼び直した」「知らせた」の印は、Actions のキャッシュの名前（watch-redispatch-… / watch-notified-…）で残す
+「呼び直した」「知らせた」「呼び直しに失敗した」の印は、Actions のキャッシュの名前
+（watch-redispatch-… / watch-notified-… / watch-dispatchfail-…）で残す
 （中身は空。印を付けるのは watch.yml の actions/cache/save）。
 予想のロジック・買い目・今までの通知の文面には触らない。
 
@@ -37,6 +38,9 @@ BAD = {"startup_failure"}         # 起動しなかった回
 
 REDISPATCH_PREFIX = "watch-redispatch-"
 NOTIFIED_PREFIX = "watch-notified-"
+DISPATCH_FAIL_PREFIX = "watch-dispatchfail-"
+ROOM = "📢 お知らせ"                       # live.yml の「止まったら知らせる」と同じ部屋
+ROOM_ID_ENV = "DISCORD_ANNOUNCE_THREAD_ID"  # その部屋のID（GitHub の Variables。秘密ではない）
 INDEX_URL = "https://www.boatrace.jp/owpc/pc/race/index?hd={hd}"
 
 
@@ -52,6 +56,48 @@ def notified_ids(keys) -> set:
         if k.startswith(NOTIFIED_PREFIX):
             ids |= {x for x in k[len(NOTIFIED_PREFIX):].split("_") if x}
     return ids
+
+
+def dispatch_fail_key(now: dt.datetime) -> str:
+    """呼び直しに失敗したときの印の名前（1時間ごとの区切り。「失敗しました」の知らせを1時間に1回にする）。"""
+    return f"{DISPATCH_FAIL_PREFIX}{now.astimezone(JST):%Y%m%d-%H}"
+
+
+DISPATCHED_LINE = "🔁 自動予想の回が動いていなかったので、見張りが呼び直しました。"
+DISPATCH_FAILED_LINE = ("⚠️ 自動予想の回が動いていないので呼び直そうとしましたが、失敗しました。"
+                        "15分おきに試し続けます（この知らせは1時間に1回まで）。")
+
+
+def failed_dispatch_message(message: str, already_told: bool) -> str:
+    """呼び直しに失敗したときの知らせ。この1時間にもう知らせていれば、その行を外す（起動しなかった回の知らせは残す）。"""
+    lines = [x for x in message.split("\n") if x != DISPATCHED_LINE]
+    if not already_told:
+        lines.insert(0, DISPATCH_FAILED_LINE)
+    return "\n".join(lines)
+
+
+def use_room_id(room_id: str, room: str = ROOM) -> bool:
+    """live.yml と同じ Discord の部屋（📢 お知らせ）に送るため、部屋のIDを notify.py の覚え書きに入れる。
+
+    live.yml は記録の金庫から data/discord_threads.json（部屋のID）を戻してから送るが、見張りは金庫を開けない。
+    そこで部屋のIDを GitHub の Variables（DISCORD_ANNOUNCE_THREAD_ID）から受け取る。
+    無いとき（・数字でないとき）は何もしない（フォーラムなら、知らせのたびに新しい投稿ができる。今までの動き）。
+    """
+    room_id = (room_id or "").strip()
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import notify
+    if not room_id.isdigit():
+        if room_id or notify._webhook():
+            print(f"::warning title=見張り::{ROOM_ID_ENV} が未設定なので、Discord がフォーラムなら"
+                  f"「{room}」とは別の新しい投稿に送ります", flush=True)
+        return False
+    threads = {}
+    if notify.THREADS.exists():
+        threads = json.loads(notify.THREADS.read_text(encoding="utf-8"))
+    threads[room] = room_id
+    notify.THREADS.parent.mkdir(parents=True, exist_ok=True)
+    notify.THREADS.write_text(json.dumps(threads, ensure_ascii=False, indent=1), encoding="utf-8")
+    return True
 
 
 def races_left_from_index(html: str):
@@ -111,7 +157,7 @@ def decide(now: dt.datetime, runs, cache_keys, races_left):
 
     lines = []
     if dispatch:
-        lines.append("🔁 自動予想の回が動いていなかったので、見張りが呼び直しました。")
+        lines.append(DISPATCHED_LINE)
     if new_failures:
         lines.append("⚠️ 自動予想の回が起動しませんでした（GitHub 側の不調のことが多いです）。")
         lines += [f"・{_parse_time(r['created_at']).astimezone(JST):%m/%d %H:%M} {r.get('html_url', '')}"
@@ -192,29 +238,32 @@ def main():
 
     ok = True
     message = d["message"]
-    redispatch_key = ""
+    cache_keys = {c["key"] for c in caches}
+    redispatch_key = fail_key = ""
     if d["dispatch"]:
         try:
             _api(f"/repos/{repo}/actions/workflows/live.yml/dispatches", "POST",
                  {"ref": "main", "inputs": {"mode": "live"}})
             redispatch_key = d["redispatch_key"]
             print("live.yml を呼び直しました", flush=True)
-        except urllib.error.URLError as e:
+        except Exception as e:  # 401/403/5xx・時間切れなど
             ok = False
+            told = dispatch_fail_key(now) in cache_keys
+            fail_key = "" if told else dispatch_fail_key(now)   # もう付いていれば付け直さない
             print(f"::warning title=見張り::live.yml を呼び直せませんでした（次の見張りでもう一度試します）: {e}", flush=True)
-            message = message.replace("🔁 自動予想の回が動いていなかったので、見張りが呼び直しました。",
-                                      "⚠️ 自動予想の回が動いていないので呼び直そうとしましたが、失敗しました。次の見張り（15分後）でもう一度試します。")
+            message = failed_dispatch_message(message, already_told=told)
 
     notified_key = ""
     if message:
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        use_room_id(os.environ.get(ROOM_ID_ENV, ""))
         from notify import send
         if send(message):
             notified_key = d["notified_key"]
-            # 呼び直せなかった知らせは、次に呼び直せたときにまた知らせる（印は付けない）
         else:
             print("::warning title=見張り::Discord に送れませんでした（次の見張りでもう一度送ります）", flush=True)
-    _output(redispatch_key=redispatch_key, notified_key=notified_key)
+    # 呼び直せなかったときの印（fail_key）は、送れたかどうかに関係なく付ける
+    # （呼び直しは15分おきに試し続けるが、「失敗しました」の知らせは同じ1時間に1回まで）
+    _output(redispatch_key=redispatch_key, notified_key=notified_key, fail_key=fail_key)
     return 0 if ok else 1
 
 
