@@ -31,10 +31,18 @@ OFFSETS_MIN = [15, 10, 5, 2, 1]
 OUT = DATA / "odds_snap"
 
 
-def schedule(day):
+def schedule(day, tries=12, wait_sec=300):
+    """番組表から締切時刻を読む。朝はネットにつながるのが遅れることがあるので、取れなければ5分ごとに12回（約1時間）やり直す。
+    （2026-11-29 は 7:00 にネットにつながっておらず、1日分まるごと記録できなかった）"""
     p = RAW / "B" / f"B{day:%y%m%d}.TXT"
-    if not p.exists():
-        print("番組表を取ります:", fetch_raw("B", day), flush=True)
+    for i in range(tries):
+        if p.exists():
+            break
+        r = fetch_raw("B", day)
+        print("番組表を取ります:", r, flush=True)
+        if p.exists() or r == "none":
+            break
+        time.sleep(wait_sec)
     rows = parse.parse_programs(p) if p.exists() else []
     races = {}
     for r in rows:
@@ -48,8 +56,8 @@ def main():
     day = dt.date.fromisoformat(sys.argv[1]) if len(sys.argv) > 1 else dt.datetime.now(JST).date()
     races = schedule(day)
     if not races:
-        print("この日のレースが見つかりません", day)
-        return
+        print("この日のレースが見つかりません（番組表が取れない）", day, flush=True)
+        sys.exit(2)  # v3_snap.sh が少し待ってやり直す
     OUT.mkdir(parents=True, exist_ok=True)
     path = OUT / f"snap_{day:%Y%m%d}.jsonl"
     done = set()
