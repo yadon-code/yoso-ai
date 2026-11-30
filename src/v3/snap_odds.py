@@ -70,7 +70,10 @@ def main():
     done = set()
     if path.exists():
         for l in path.read_text(encoding="utf-8").splitlines():
-            r = json.loads(l)
+            try:
+                r = json.loads(l)
+            except ValueError:  # 書いている途中で止まった行は読み飛ばす（その回はもう取り直せない）
+                continue
             done.add((r["venue_code"], r["race_no"], r["target_min"]))
     jobs = sorted((dl - dt.timedelta(minutes=m), jo, rno, m, dl) for (jo, rno), dl in races.items() for m in OFFSETS_MIN
                   if (jo, rno, m) not in done)

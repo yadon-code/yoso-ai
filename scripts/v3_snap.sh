@@ -1,9 +1,18 @@
 #!/bin/zsh
 # 締切前のオッズの記録（src/v3/snap_odds.py）を毎日動かす。Mac で動かしっぱなし用。
-#   nohup caffeinate -i zsh scripts/v3_snap.sh >> ~/Desktop/競艇AI/data_full/logs/snap.log 2>&1 &
-# 止まったら（再起動・ふたを閉じた）もう一度動かせば、その日の残りから続ける。
+# 2026-12 から LaunchAgent（scripts/launchd/com.yadon.yoso-snap.plist）で自動で動く。再起動しても動き出す。
+# 手で動かすなら: nohup caffeinate -i zsh scripts/v3_snap.sh >> ~/Desktop/競艇AI/data_full/logs/snap.log 2>&1 &
+# （鍵があるので、自動のものが動いていれば手で動かしたほうはすぐ終わる）
 # 全体を { } でくくって最初に全部読ませる（動いている最中にこのファイルを書き換えても壊れないように）
 {
+# 二重に動かないよう鍵を取る（自動起動 LaunchAgent と手で動かしたものが重ならないように）。取れなければ正常終了
+LOCK="$HOME/Desktop/競艇AI/data_full/logs/snap.lock"
+if [ -z "${SNAP_LOCKED:-}" ]; then
+  SNAP_LOCKED=1 /usr/bin/lockf -k -s -t 0 "$LOCK" /bin/zsh "$0" "$@"
+  rc=$?
+  if [ $rc -eq 75 ]; then echo "== $(date '+%F %T') もう動いているので終わります"; exit 0; fi
+  exit $rc
+fi
 cd "$(dirname "$0")/.."
 PY="${PY:-$HOME/Desktop/競艇AI/venv/bin/python}"
 while true; do
