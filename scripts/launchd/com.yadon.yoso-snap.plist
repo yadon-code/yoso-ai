@@ -1,28 +1,28 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- 競艇AI（v3）: 締切前オッズの記録（scripts/v3_snap.sh）。Mac にログインしたら自動で動き、落ちたら60秒後に動かし直す。
+<!-- 競艇AI（v3）: 締切前オッズの記録の常駐（src/v3/snap_daemon.py）。Mac にログインしたら自動で動き、落ちたら60秒後に動かし直す。
      入れ方:  cp scripts/launchd/com.yadon.yoso-snap.plist ~/Library/LaunchAgents/
               launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.yadon.yoso-snap.plist
      止め方:  launchctl bootout gui/$(id -u)/com.yadon.yoso-snap
-     二重に動かないよう、v3_snap.sh の中で lockf の鍵を取る（取れなければすぐ正常終了）。
-     ※ 中身はこのワークツリー（~/Desktop/orca/yoso-ai/harlequin）のコードを使う。置き場を変えたらこの2つのパスを直す。 -->
+     二重に動かないよう、snap_daemon.py が data_full/logs/snap.lock の鍵を取る（取れなければすぐ正常終了）。
+     ※ launchd から起動した sh・zsh・ls・rsync はデスクトップを読めない（2026-11-30 に 78 EX_CONFIG / Operation not permitted）。
+       デスクトップに触るのは anaconda の python だけにし、launchd 自身のログはデスクトップの外（~/Library/Logs）に置く。
+       記録のログは snap_daemon.py が data_full/logs/snap.log に書く。
+     ※ 中身はこのワークツリー（~/Desktop/orca/yoso-ai/harlequin）のコードを使う。置き場を変えたら下のパスを直す。 -->
 <plist version="1.0">
 <dict>
 	<key>Label</key>
 	<string>com.yadon.yoso-snap</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/usr/bin/caffeinate</string>
-		<string>-i</string>
-		<string>/bin/zsh</string>
-		<string>/Users/taniguchiren/Desktop/orca/yoso-ai/harlequin/scripts/v3_snap.sh</string>
+		<string>/opt/anaconda3/bin/python3</string>
+		<string>-B</string>
+		<string>/Users/taniguchiren/Desktop/orca/yoso-ai/harlequin/src/v3/snap_daemon.py</string>
 	</array>
-	<key>WorkingDirectory</key>
-	<string>/Users/taniguchiren/Desktop/orca/yoso-ai/harlequin</string>
 	<key>EnvironmentVariables</key>
 	<dict>
 		<key>PATH</key>
-		<string>/usr/bin:/bin:/usr/sbin:/sbin</string>
+		<string>/opt/anaconda3/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
 		<key>PYTHONUNBUFFERED</key>
 		<string>1</string>
 		<key>LANG</key>
@@ -40,8 +40,8 @@
 	<key>ExitTimeOut</key>
 	<integer>90</integer>
 	<key>StandardOutPath</key>
-	<string>/Users/taniguchiren/Desktop/競艇AI/data_full/logs/snap.log</string>
+	<string>/Users/taniguchiren/Library/Logs/yoso-snap-launchd.log</string>
 	<key>StandardErrorPath</key>
-	<string>/Users/taniguchiren/Desktop/競艇AI/data_full/logs/snap.log</string>
+	<string>/Users/taniguchiren/Library/Logs/yoso-snap-launchd.log</string>
 </dict>
 </plist>
