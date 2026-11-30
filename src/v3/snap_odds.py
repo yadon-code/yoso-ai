@@ -6,8 +6,10 @@
     python src/v3/snap_odds.py 2026-11-27
 
 - 出走表（番組表 B）から締切時刻を読む（無ければ公式からその日の B を取る）。
-- 1回 = 公式サイトのオッズのページ5枚（3連単 → 単勝・複勝 → 2連単・2連複 → 拡連複 → 3連複の順。3連単を先に取る）。
-  1レース 5回×5枚 = 25枚。1日約170レースで 約4,200枚（3連単だけのときの5倍）。全体で1秒2枚まで。
+- 1回 = 公式サイトのオッズのページ5枚（3連単・単勝複勝・2連単2連複・拡連複・3連複）を同時に取る。
+  1レース 5回×5枚 = 25枚。1日約150〜190レースで 約3,600〜4,800枚。全体で1秒2枚まで。
+  公式ページは1枚 7〜10秒かかるので、順番に取ると1回40秒かかり、予定が重なると取りこぼす（11/30 に 720回中 202回を取りこぼした）。
+  そのため1回の5枚を同時に取り、回どうしも同時に6つまで進める。
 - 保存: data_full/odds_snap/snap_YYYYMMDD.jsonl（1行=1回。odds は backtest.COMBOS の順、発売なしは null。
   ほかの券種は others に、odds_pages.py の列名・並び（組み合わせの辞書順）で入れる。others_fetched_at はほかの券種を取り終えた時刻）
   2026-11-28 までの行は 3連単だけ（others が無い）。
@@ -16,7 +18,9 @@
 import datetime as dt
 import json
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import paths  # noqa: F401
 import download_odds as dod
@@ -28,6 +32,9 @@ from paths import DATA, RAW
 
 JST = dt.timezone(dt.timedelta(hours=9))
 OFFSETS_MIN = [15, 10, 5, 2, 1]
+RATE_PER_SEC = 2.0   # 公式サイトへの取得は全体で1秒2枚まで
+JOB_WORKERS = 6      # 同時に進める「回」の数（1回=ページ5枚を同時に取る。公式ページは1枚7〜10秒かかるため）
+LATE_RATIO = 0.2     # 予定の時刻から、締切までの時間の2割まで遅れても取る
 OUT = DATA / "odds_snap"
 
 
@@ -67,42 +74,65 @@ def main():
             done.add((r["venue_code"], r["race_no"], r["target_min"]))
     jobs = sorted((dl - dt.timedelta(minutes=m), jo, rno, m, dl) for (jo, rno), dl in races.items() for m in OFFSETS_MIN
                   if (jo, rno, m) not in done)
-    lim = RateLimiter(2.0)
+    lim = RateLimiter(RATE_PER_SEC)
+    lock = threading.Lock()
     print(f"{day}: {len(races)} レース、記録の予定 {len(jobs)} 回", flush=True)
+    pool = ThreadPoolExecutor(max_workers=JOB_WORKERS)
     for when, jo, rno, m, dl in jobs:
         now = dt.datetime.now(JST)
-        if when < now - dt.timedelta(seconds=30):
-            continue  # 過ぎた時刻は取らない（あとからでは同じものは取れない）
+        if when < now - dt.timedelta(seconds=late_limit_sec(m)):
+            continue  # 遅れすぎた時刻は取らない（あとからでは同じものは取れない）
         if when > now:
             time.sleep((when - now).total_seconds())
-        html = get_text(dod.URL.format(rno=rno, jcd=jo, hd=f"{day:%Y%m%d}"), lim, tries=2, timeout=20)
-        t = dt.datetime.now(JST)
-        odds = None
-        if html and html != ERR:
-            vals = dod.RE_ODDS.findall(html)
-            if len(vals) == 120:
-                d = {}
-                for c, v in zip(dod.ORDER, vals):
-                    try:
-                        d[c] = float(v.replace(",", ""))
-                    except ValueError:
-                        d[c] = None
-                odds = [d[c] for c in sorted(d, key=_order)]  # backtest.COMBOS の順
-        others, n_ok = {}, 0
-        for page in odds_pages.PAGES:
-            h = get_text(odds_pages.URL.format(page=page, rno=rno, jcd=jo, hd=f"{day:%Y%m%d}"), lim, tries=2, timeout=20)
-            got = odds_pages.parse(page, h if h and h != ERR else "")
-            n_ok += bool(got)
-            others.update(got)
+        pool.submit(take, day, jo, rno, m, dl, lim, path, lock)
+    pool.shutdown(wait=True)
+
+
+def late_limit_sec(m):
+    """予定の時刻からどれだけ遅れても取るか（秒）。締切までの時間の2割まで（15分前→180秒、1分前→12秒）。"""
+    return 60 * m * LATE_RATIO
+
+
+def fetch_page(url, lim):
+    h = get_text(url, lim, tries=2, timeout=20)
+    return h if h and h != ERR else ""
+
+
+def take(day, jo, rno, m, dl, lim, path, lock):
+    """1回分（ページ5枚）を同時に取って1行書く。"""
+    hd = f"{day:%Y%m%d}"
+    try:
+        with ThreadPoolExecutor(max_workers=1 + len(odds_pages.PAGES)) as ex:
+            f3t = ex.submit(fetch_page, dod.URL.format(rno=rno, jcd=jo, hd=hd), lim)
+            fo = {p: ex.submit(fetch_page, odds_pages.URL.format(page=p, rno=rno, jcd=jo, hd=hd), lim) for p in odds_pages.PAGES}
+            html = f3t.result()
+            t = dt.datetime.now(JST)
+            got = {p: f.result() for p, f in fo.items()}
         t2 = dt.datetime.now(JST)
+        odds = None
+        vals = dod.RE_ODDS.findall(html)
+        if len(vals) == 120:
+            d = {}
+            for c, v in zip(dod.ORDER, vals):
+                try:
+                    d[c] = float(v.replace(",", ""))
+                except ValueError:
+                    d[c] = None
+            odds = [d[c] for c in sorted(d, key=_order)]  # backtest.COMBOS の順
+        others, n_ok = {}, 0
+        for p, h in got.items():
+            g = odds_pages.parse(p, h)
+            n_ok += bool(g)
+            others.update(g)
         rec = {"date": day.isoformat(), "venue_code": jo, "race_no": rno, "target_min": m,
                "fetched_at": t.strftime("%Y-%m-%d %H:%M:%S"), "seconds_before": int((dl - t).total_seconds()),
                "ok": odds is not None, "odds": odds,
                "others_ok": n_ok, "others_fetched_at": t2.strftime("%Y-%m-%d %H:%M:%S"),
                "others_seconds_before": int((dl - t2).total_seconds()), "others": others}
-        with path.open("a", encoding="utf-8") as f:
+        with lock, path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-
+    except Exception as e:  # 1回の失敗で1日全体を止めない
+        print("記録に失敗:", jo, rno, m, e, flush=True)
 
 _COMBOS = None
 

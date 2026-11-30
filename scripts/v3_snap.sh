@@ -11,8 +11,8 @@ while true; do
   "$PY" src/v3/snap_odds.py
   code=$?
   zsh scripts/v3_sync.sh
-  # 番組表が取れなかった（ネットにつながっていない等）ときは、22時までは10分後にやり直す。それ以外は次の日の 7:00 まで待つ
-  if [ $code -eq 2 ] && [ $(date +%H) -lt 22 ]; then
+  # 番組表が取れなかった（ネットにつながっていない等）ときは、23時までは10分後にやり直す（ミッドナイトの最終締切は 22:45 ごろ）。それ以外は次の日の 7:00 まで待つ
+  if [ $code -eq 2 ] && [ $(date +%H) -lt 23 ]; then
     sleep 600
     continue
   fi
