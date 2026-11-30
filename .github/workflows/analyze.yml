@@ -1,0 +1,55 @@
+# 週1回の見直し用の集計（2026-11-30 追加）。手で動かしたときだけ動く。
+# 記録の金庫を開いて、エア投票の成績と「5分前オッズ → 確定オッズ」の検証を計算し、集計した数字だけを実行ログに出す。
+# 毎日の自動予想（live.yml）とは別の仕事で、何も保存・通知・commit しない（読むだけ）。
+# 個々の買い目はログに出さない。
+name: 成績の集計（手動）
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: analyze
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
+      TZ: Asia/Tokyo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      # 毎日の自動予想と同じキャッシュを読むだけ（この仕事は保存しない）
+      - name: 過去データを復元
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/raw
+            data/csv
+            data/cache
+          key: data-${{ github.run_id }}
+          restore-keys: data-
+
+      - name: 記録を戻す
+        run: python src/records.py restore
+
+      - name: エア投票と記録の集計
+        run: python src/paper_summary.py
+
+      - name: 5分前オッズで買った場合の成績（今の本番）
+        if: always()
+        run: cd src && python exp_final_odds.py
