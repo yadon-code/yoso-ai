@@ -8,7 +8,7 @@
      ※ launchd から起動した sh・zsh・ls・rsync はデスクトップを読めない（2026-11-30 に 78 EX_CONFIG / Operation not permitted）。
        デスクトップに触るのは anaconda の python だけにし、launchd 自身のログはデスクトップの外（~/Library/Logs）に置く。
        記録のログは snap_daemon.py が data_full/logs/snap.log に書く。
-     ※ 中身はこのワークツリー（~/Desktop/orca/yoso-ai/harlequin）のコードを使う。置き場を変えたら下のパスを直す。 -->
+     ※ 中身はワークツリー（~/Desktop/競艇AI/yoso-ai-v3）のコードを使う。置き場を変えたら下のパスを直す。 -->
 <plist version="1.0">
 <dict>
 	<key>Label</key>
@@ -17,7 +17,7 @@
 	<array>
 		<string>/opt/anaconda3/bin/python3</string>
 		<string>-B</string>
-		<string>/Users/taniguchiren/Desktop/orca/yoso-ai/harlequin/src/v3/snap_daemon.py</string>
+		<string>/Users/taniguchiren/Desktop/競艇AI/yoso-ai-v3/src/v3/snap_daemon.py</string>
 	</array>
 	<key>EnvironmentVariables</key>
 	<dict>
