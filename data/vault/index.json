@@ -1,5 +1,5 @@
 {
- "content": "b9c3829f842eff6ec7f2ad857d9916aba7714f6cc5dd0dafeab11c4bd24da28b",
+ "content": "01ee8d62cfb6dffb037476b88284df0b0ddee6be8c54e2f0946952ce62456035",
  "days": [
   "20261109",
   "20261110",
@@ -39,5 +39,5 @@
  ],
  "format": 1,
  "note": "予想・エア投票などの元の記録を、ウェブアプリと同じ合言葉で暗号化した金庫（src/records.py）",
- "saved_at": "2026-12-13T03:22:55.687097Z"
+ "saved_at": "2026-12-13T08:24:51.113295Z"
 }
